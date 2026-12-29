@@ -1,8 +1,8 @@
 # Ladybug API
 
-Ladybug API is a static video workspace. It keeps Firefly account labels and queued prompts in local browser storage and imported videos in IndexedDB. Open Adobe Firefly to sign in, generate videos, and download the results for import. The dashboard does not connect to Adobe, verify account status, or switch Firefly sessions.
+Ladybug API is a video workspace hosted on GitHub Pages. Download and start the connector on your computer, then create or sign in to a named Ladybug account. Once connected, link your Adobe accounts, submit prompts, and preview finished videos in the website. The connector runs the Firefly browser sessions locally.
 
-Choose a model to see available frame and image slots. Paste an image into the composer, drop it on a slot, or click a slot to upload. Queued drafts keep their reference images in your browser. In the local connector version, Ladybug forwards the selected images to Firefly.
+Choose a model to see available frame and image slots. Paste an image into the composer, drop it on a slot, or click a slot to upload. Ladybug forwards the selected images to Firefly when you submit a job.
 
 ## Run locally
 

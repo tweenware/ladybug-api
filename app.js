@@ -26,6 +26,26 @@ let selected = store.read("selected", "");
 let videoUrl;
 let connector = null;
 let connectorSnapshot = "";
+const hosted = location.origin === "https://tweenware.github.io" &&
+  ["/ladybug-api/", "/ladybug-api/index.html"].includes(location.pathname);
+const nativeBridge = hosted && window.ladybugNative;
+const nativeCalls = new Map();
+if (nativeBridge) {
+  nativeBridge.onmessage = (event) => {
+    const { id, result, error } = JSON.parse(event.data);
+    const request = nativeCalls.get(id);
+    if (!request) return;
+    nativeCalls.delete(id);
+    clearTimeout(request.timer);
+    if (error) request.reject(new Error(error));
+    else request.resolve(result);
+  };
+}
+const loopback = "http://127.0.0.1:8794";
+let hostedToken = hosted ? store.read("hosted-token", "") : "";
+let pairingCode = "";
+let pairingWindow;
+let pollTimer;
 let referenceMode = "frames";
 let frameSettings;
 let fileTarget;
@@ -222,23 +242,144 @@ async function encodeImages(images) {
   })));
 }
 
+async function stageNativeImages(images) {
+  const staged = [];
+  for (const { slot, file } of images) {
+    const uploadId = crypto.randomUUID();
+    for (let offset = 0; offset < file.size; offset += 49152) {
+      const chunk = new Uint8Array(await file.slice(offset, offset + 49152).arrayBuffer());
+      await requestConnector("stage-image", { uploadId, offset, type: file.type, bytes: btoa(String.fromCharCode(...chunk)) });
+    }
+    staged.push({ slot, uploadId, type: file.type });
+  }
+  return staged;
+}
+
 renderReferences();
 
+function connectorFetch(resource, body) {
+  const headers = new Headers();
+  if (body) headers.set("Content-Type", "application/json");
+  if (hostedToken && resource !== "api/pair") headers.set("Authorization", `Bearer ${hostedToken}`);
+  const options = { cache: "no-store", headers, credentials: "omit" };
+  if (hosted) {
+    options.targetAddressSpace = "loopback";
+    options.referrerPolicy = "no-referrer";
+    options.redirect = "error";
+  }
+  if (body) Object.assign(options, { method: "POST", body: JSON.stringify(body) });
+  return fetch(hosted ? `${loopback}/${resource}` : `./${resource}`, options);
+}
+
 async function requestConnector(route, body) {
-  const response = await fetch(`./api/${route}`, body ? {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  } : { cache: "no-store" });
+  if (nativeBridge) {
+    return new Promise((resolve, reject) => {
+      const id = crypto.randomUUID();
+      const timer = setTimeout(() => {
+        nativeCalls.delete(id);
+        reject(new Error("The phone connector did not respond."));
+      }, 15000);
+      nativeCalls.set(id, { resolve, reject, timer });
+      nativeBridge.postMessage(JSON.stringify({ id, route, body }));
+    });
+  }
+  const response = await connectorFetch(`api/${route}`, body);
   if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("The local connector is unavailable.");
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "The connector request failed.");
+  if (!response.ok) {
+    const error = new Error(result.error || "The connector request failed.");
+    error.status = response.status;
+    throw error;
+  }
   return result;
+}
+
+function showConnection(message) {
+  if (!hosted || nativeBridge) return;
+  $("connect-firefly").hidden = false;
+  $("ladybug-sign-out").hidden = true;
+  $("connect-label").textContent = pairingCode ? "Finish connection" : "Connect Firefly";
+  $("connection-guide").hidden = false;
+  if (message) $("connection-help").textContent = message;
+}
+
+function startPolling() {
+  if (pollTimer) return;
+  pollTimer = setInterval(() => {
+    refreshConnector().catch((error) => {
+      $("workspace-mode").textContent = "Connector offline";
+      if (hosted && !nativeBridge) {
+        if (error.status === 401) {
+          hostedToken = "";
+          store.write("hosted-token", "");
+        }
+        clearInterval(pollTimer);
+        pollTimer = undefined;
+        showConnection("Start the Ladybug connector, then reconnect Firefly.");
+      }
+    });
+  }, 2000);
+}
+
+async function finishPairing() {
+  $("connect-firefly").disabled = true;
+  try {
+    if (pairingCode) {
+      const result = await requestConnector("pair", { code: pairingCode });
+      hostedToken = result.token;
+      store.write("hosted-token", hostedToken);
+      pairingCode = "";
+    }
+    await refreshConnector();
+    startPolling();
+  } catch (error) {
+    if (error.status === 401) {
+      pairingCode = "";
+      hostedToken = "";
+      store.write("hosted-token", "");
+    }
+    showConnection(error.status === 401
+      ? "This connection expired. Select Connect Firefly to pair again."
+      : "Start the connector and allow this site to reach it when your browser asks. Then try again.");
+  } finally {
+    $("connect-firefly").disabled = false;
+  }
+}
+
+function connectFirefly() {
+  if (pairingCode || hostedToken) {
+    void finishPairing();
+    return;
+  }
+  if (pairingWindow && !pairingWindow.closed) {
+    pairingWindow.focus();
+    return;
+  }
+  pairingWindow = window.open(`${loopback}/connect`, "ladybug-connector", "popup,width=480,height=520");
+  if (!pairingWindow) {
+    location.assign(`${loopback}/connect`);
+    return;
+  }
+  showConnection("Create or sign in to your Ladybug account in the connector window.");
+}
+
+async function mayReconnect() {
+  for (const name of ["loopback-network", "local-network", "local-network-access"]) {
+    try {
+      return (await navigator.permissions.query({ name })).state === "granted";
+    } catch {
+      // Older browsers expose the permission under a different name.
+    }
+  }
+  return false;
 }
 
 async function refreshConnector() {
   const status = await requestConnector("status");
-  $("workspace-mode").textContent = "Firefly connector";
+  $("workspace-mode").textContent = hosted && status.owner ? `Signed in as ${status.owner}` : "Firefly connector";
+  $("connection-guide").hidden = true;
+  $("connect-firefly").hidden = true;
+  $("ladybug-sign-out").hidden = !hosted;
   const snapshot = JSON.stringify(status);
   if (snapshot === connectorSnapshot) return;
   const first = !connector;
@@ -322,7 +463,8 @@ function renderAccounts() {
   const list = $("account-list");
   const visibleAccounts = connector ? connector.accounts.map((account) => account.email) : accounts;
   if (!visibleAccounts.length) {
-    list.replaceChildren(emptyState("users", "No accounts added", "Add the email you use for Firefly."));
+    list.replaceChildren(emptyState("users", "No accounts added", hosted && !connector
+      ? "Connect Firefly to link your Adobe accounts." : "Add the email you use for Firefly."));
     return;
   }
   if (!visibleAccounts.includes(selected)) selected = visibleAccounts[0];
@@ -424,11 +566,16 @@ $("prompt-form").addEventListener("submit", async (event) => {
     $("prompt").reportValidity();
     return;
   }
+  if (hosted && !nativeBridge && (!connector || !$("connection-guide").hidden)) {
+    connectFirefly();
+    return;
+  }
   if (connector) {
     $("submit-prompt").disabled = true;
     try {
       const account = connector.accounts.find((item) => item.email === selected)?.id;
-      const images = await encodeImages(currentImages());
+      const files = currentImages();
+      const images = nativeBridge ? await stageNativeImages(files) : await encodeImages(files);
       await requestConnector("jobs", { text, ...generationSettings(), account, images });
       $("prompt").value = "";
       $("prompt-count").textContent = "0 / 1200";
@@ -464,6 +611,10 @@ $("prompt-form").addEventListener("submit", async (event) => {
 });
 
 $("add-account").addEventListener("click", () => {
+  if (hosted && !nativeBridge && (!connector || !$("connection-guide").hidden)) {
+    connectFirefly();
+    return;
+  }
   $("account-form").reset();
   $("account-email").setCustomValidity("");
   $("account-dialog").showModal();
@@ -551,8 +702,27 @@ function previewVideo(video) {
   $("video-dialog").showModal();
 }
 
-function previewFireflyVideo(job) {
-  const source = `./clips/${encodeURIComponent(job.filename)}`;
+async function previewFireflyVideo(job) {
+  if (nativeBridge) {
+    try { await requestConnector("preview", { id: job.id }); }
+    catch (error) { notify(error.message); }
+    return;
+  }
+  const resource = `clips/${encodeURIComponent(job.filename)}`;
+  let source = `./${resource}`;
+  if (hosted) {
+    try {
+      const response = await connectorFetch(resource);
+      if (!response.ok) throw new Error("Video unavailable");
+      const blob = await response.blob();
+      if ($("video-dialog").open) return;
+      videoUrl = URL.createObjectURL(blob);
+      source = videoUrl;
+    } catch {
+      notify("Couldn't open this video. Check the Firefly connection.");
+      return;
+    }
+  }
   $("video-title").textContent = job.text;
   $("video-player").src = source;
   $("video-download").href = source;
@@ -578,6 +748,10 @@ async function renderVideos() {
       item.append(button("play", `Preview ${job.text}`, () => previewFireflyVideo(job)));
       return item;
     }) : [emptyState("film", "No videos yet", "Your finished Firefly generations will appear here.")]));
+    return;
+  }
+  if (hosted) {
+    list.replaceChildren(emptyState("film", "No videos yet", "Finished Firefly generations appear here after you connect."));
     return;
   }
   const videos = await libraryTransaction("readonly", (library) => library.getAll());
@@ -633,11 +807,61 @@ updateNav();
 renderVideos().catch(() => {
   $("video-list").replaceChildren(emptyState("film", "Video storage is unavailable", "Try opening this site in a regular browser window."));
 });
-if (location.hostname === "127.0.0.1" && location.pathname === "/") {
-  refreshConnector().then(() => {
-    setInterval(() => {
-      refreshConnector().catch(() => { $("workspace-mode").textContent = "Connector unavailable"; });
-    }, 2000);
-  }).catch(() => {});
+if (nativeBridge) {
+  $("open-firefly").hidden = true;
+  $("import-video").hidden = true;
+  $("submit-label").textContent = "Generate video";
+  $("add-account-label").textContent = "Link account";
+  $("ladybug-sign-out").addEventListener("click", async () => {
+    try { await requestConnector("sign-out", {}); }
+    catch (error) { notify(error.message); }
+  });
+  refreshConnector().then(startPolling).catch((error) => notify(error.message));
+} else if (hosted) {
+  $("open-firefly").hidden = true;
+  $("import-video").hidden = true;
+  $("workspace-mode").textContent = "Connector offline";
+  $("submit-label").textContent = "Generate video";
+  $("add-account-label").textContent = "Link account";
+  $("library-description").textContent = "Finished Firefly videos appear here automatically.";
+  const code = new URLSearchParams(location.hash.slice(1)).get("connect");
+  if (code && /^[0-9a-f]{64}$/.test(code)) {
+    pairingCode = code;
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  showConnection(pairingCode ? "Finish connecting to the Ladybug connector on this computer." : "");
+  $("connect-firefly").addEventListener("click", connectFirefly);
+  $("ladybug-sign-out").addEventListener("click", async () => {
+    try {
+      await requestConnector("sign-out", {});
+    } catch (error) {
+      notify(error.message);
+      return;
+    }
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+    hostedToken = "";
+    store.write("hosted-token", "");
+    connector = null;
+    connectorSnapshot = "";
+    $("workspace-mode").textContent = "Signed out";
+    $("queue-description").textContent = "Your saved drafts.";
+    showConnection("Sign in to your Ladybug account to connect Firefly again.");
+    renderAccounts();
+    renderPrompts();
+    await renderVideos();
+  });
+  window.addEventListener("message", (event) => {
+    if (event.origin !== loopback || !pairingWindow || event.source !== pairingWindow ||
+      event.data?.type !== "ladybug-pair" || !/^[0-9a-f]{64}$/.test(event.data.code)) return;
+    pairingCode = event.data.code;
+    showConnection("Your browser may ask for permission to connect to Ladybug.");
+    void finishPairing();
+  });
+  if (hostedToken && !pairingCode) {
+    void mayReconnect().then((granted) => {
+      if (granted) void finishPairing();
+    });
+  }
 }
 

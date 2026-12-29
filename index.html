@@ -10,9 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=omni-1-1">
-  <script src="./models.js?v=omni-1-1" defer></script>
-  <script src="./app.js?v=omni-1-1" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=mobile-connector">
+  <script src="./models.js?v=mobile-connector" defer></script>
+  <script src="./app.js?v=mobile-connector" defer></script>
 </head>
 <body>
   <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -55,7 +55,9 @@
   <div class="shell">
     <header class="topbar">
       <div class="breadcrumb"><span>Workspace</span><span class="slash">/</span><strong id="breadcrumb">Studio</strong></div>
-      <a class="button top-action" href="https://firefly.adobe.com/" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#i-external"/></svg> Open Firefly</a>
+      <a class="button top-action" id="open-firefly" href="https://firefly.adobe.com/" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#i-external"/></svg> Open Firefly</a>
+      <button class="button top-action primary" id="connect-firefly" type="button" hidden><svg class="icon"><use href="#i-spark"/></svg><span id="connect-label">Connect Firefly</span></button>
+      <button class="button top-action outline" id="ladybug-sign-out" type="button" hidden>Sign out</button>
     </header>
     <main id="main" tabindex="-1">
       <section id="studio" aria-labelledby="hero-title">
@@ -68,6 +70,12 @@
             <button class="button primary shine" id="focus-prompt" type="button">New prompt <svg class="icon"><use href="#i-arrow"/></svg></button>
           </div>
         </div>
+      </section>
+      <section class="connection-strip" id="connection-guide" aria-label="Firefly connector" hidden>
+        <span class="icon-tile"><svg class="icon"><use href="#i-users"/></svg></span>
+        <p id="connection-help">Install Ladybug on Android, or start the Windows connector to use this dashboard on your PC.</p>
+        <a class="button outline" href="./download/Ladybug-Android.apk" download><svg class="icon"><use href="#i-download"/></svg> Android APK</a>
+        <a class="button outline" href="./download/Ladybug-API.zip" download><svg class="icon"><use href="#i-download"/></svg> Windows</a>
       </section>
       <div class="work-grid">
         <section class="panel composer" aria-labelledby="composer-title">

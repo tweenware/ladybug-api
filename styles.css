@@ -65,6 +65,10 @@ h1 span { color: #ff7c93; background: linear-gradient(180deg, #ffbdc0 9%, #ff6d8
 .shine:hover::after { transform: translateX(120%); }
 .outline { background: transparent; border-color: #3d3242; }
 .top-action { min-height: 35px; }
+.connection-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; padding: 10px 12px; border: 1px solid #4f3346; border-radius: 12px; background: linear-gradient(140deg, #251927, #1a151f); }
+.connection-strip p { flex: 1 1 165px; margin: 0; color: #e2cddd; font-size: 13px; }
+.connection-strip .icon-tile { width: 32px; height: 32px; flex-basis: 32px; }
+.connection-strip .button { min-height: 34px; }
 .work-grid { display: grid; grid-template-columns: minmax(0,1.55fr) minmax(0,1fr); gap: 17px; margin-top: 18px; }
 .panel { min-width: 0; padding: 20px; border: 1px solid var(--edge); border-radius: 14px; background: linear-gradient(145deg, #1b1620, #17141c 74%); box-shadow: inset 0 1px #ffffff05, 0 8px 26px #08060c38; animation: enter .65s var(--ease) both; }
 .accounts { animation-delay: .08s; display: flex; flex-direction: column; }
