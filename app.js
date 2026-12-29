@@ -27,6 +27,36 @@ let videoUrl;
 let connector = null;
 let connectorSnapshot = "";
 
+function setOptions(select, options, preferred) {
+  select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+  if (options.some(([value]) => String(value) === String(preferred))) select.value = preferred;
+}
+
+function updateModelOptions(preferred = {}) {
+  const model = VIDEO_MODELS[$("model").value];
+  setOptions($("duration"), model.durations.map((seconds) => [seconds, `${seconds} s`]), preferred.duration);
+  setOptions($("ratio"), model.ratios.map((ratio) => [ratio, ratio]), preferred.ratio);
+}
+
+function generationSettings() {
+  return { model: $("model").value, duration: Number($("duration").value), ratio: $("ratio").value };
+}
+
+function settingsSummary(entry) {
+  return [VIDEO_MODELS[entry.model]?.name, entry.duration && `${entry.duration}s`, entry.ratio].filter(Boolean);
+}
+
+const savedSettings = store.read("generation-settings", {});
+setOptions($("model"), Object.entries(VIDEO_MODELS).map(([id, model]) => [id, model.name]), savedSettings.model);
+updateModelOptions(savedSettings);
+$("model").addEventListener("change", () => {
+  updateModelOptions(generationSettings());
+  store.write("generation-settings", generationSettings());
+});
+for (const field of ["duration", "ratio"]) {
+  $(field).addEventListener("change", () => store.write("generation-settings", generationSettings()));
+}
+
 async function requestConnector(route, body) {
   const response = await fetch(`./api/${route}`, body ? {
     method: "POST",
@@ -170,12 +200,12 @@ function renderPrompts() {
     $("queue").hidden = !jobs.length;
     const labels = { queued: "Queued", running: "Generating", done: "In library", error: "Needs attention" };
     $("prompt-list").replaceChildren(...jobs.map((job) => row(job.text,
-      [labels[job.status], job.ratio, job.accountEmail, job.message].filter(Boolean).join(" · "))));
+      [labels[job.status], ...settingsSummary(job), job.accountEmail, job.message].filter(Boolean).join(" · "))));
     return;
   }
   $("queue").hidden = !prompts.length;
   $("prompt-list").replaceChildren(...prompts.map((prompt) => {
-    const item = row(prompt.text, [prompt.ratio, prompt.account].filter(Boolean).join(" · "));
+    const item = row(prompt.text, [...settingsSummary(prompt), prompt.account].filter(Boolean).join(" · "));
     item.append(button("copy", "Copy prompt", async () => {
       try {
         await navigator.clipboard.writeText(prompt.text);
@@ -212,7 +242,7 @@ $("prompt-form").addEventListener("submit", async (event) => {
     $("submit-prompt").disabled = true;
     try {
       const account = connector.accounts.find((item) => item.email === selected)?.id;
-      await requestConnector("jobs", { text, ratio: $("ratio").value, account });
+      await requestConnector("jobs", { text, ...generationSettings(), account });
       $("prompt").value = "";
       $("prompt-count").textContent = "0 / 1200";
       notify("Generation queued.");
@@ -224,7 +254,7 @@ $("prompt-form").addEventListener("submit", async (event) => {
     }
     return;
   }
-  const updated = [{ id: crypto.randomUUID(), text, ratio: $("ratio").value, account: selected }, ...prompts];
+  const updated = [{ id: crypto.randomUUID(), text, ...generationSettings(), account: selected }, ...prompts];
   if (!store.write("prompts", updated)) return;
   prompts = updated;
   $("prompt").value = "";
@@ -341,7 +371,7 @@ async function renderVideos() {
   if (connector) {
     const jobs = connector.jobs.filter((job) => job.status === "done").reverse();
     list.replaceChildren(...(jobs.length ? jobs.map((job) => {
-      const item = row(job.text, job.accountEmail);
+      const item = row(job.text, [...settingsSummary(job), job.accountEmail].filter(Boolean).join(" · "));
       item.append(button("play", `Preview ${job.text}`, () => previewFireflyVideo(job)));
       return item;
     }) : [emptyState("film", "No videos yet", "Your finished Firefly generations will appear here.")]));
