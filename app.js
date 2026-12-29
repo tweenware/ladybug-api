@@ -32,6 +32,8 @@ let fileTarget;
 const referenceFiles = new Map();
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 const imageLimit = 10 * 1024 * 1024;
+const settingsKey = "generation-settings-v2";
+const defaultSettings = { model: "gemini-omni-1-1", duration: 10, ratio: "16:9" };
 
 function setOptions(select, options, preferred) {
   select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
@@ -41,14 +43,14 @@ function setOptions(select, options, preferred) {
 function updateModelOptions(preferred = {}) {
   const model = VIDEO_MODELS[$("model").value];
   const referenceSettings = referenceMode === "images" ? model.references : undefined;
-  const durations = referenceSettings ? [referenceSettings.duration] : model.durations;
-  const ratios = referenceSettings ? [referenceSettings.ratio] : model.ratios;
+  const durations = referenceSettings?.duration ? [referenceSettings.duration] : model.durations;
+  const ratios = referenceSettings?.ratio ? [referenceSettings.ratio] : model.ratios;
   setOptions($("duration"), durations.map((seconds) => [seconds, `${seconds} s`]), preferred.duration);
   setOptions($("ratio"), ratios.map((ratio) => [ratio, ratio]), preferred.ratio);
-  $("duration").disabled = Boolean(referenceSettings);
-  $("ratio").disabled = Boolean(referenceSettings);
-  $("model-note").textContent = referenceSettings
-    ? "Veo reference images use 8 seconds at 16:9."
+  $("duration").disabled = Boolean(referenceSettings?.duration);
+  $("ratio").disabled = Boolean(referenceSettings?.ratio);
+  $("model-note").textContent = referenceSettings?.duration && referenceSettings?.ratio
+    ? `Reference images use ${referenceSettings.duration} seconds at ${referenceSettings.ratio}.`
     : "Model access depends on your Adobe plan.";
 }
 
@@ -65,7 +67,7 @@ function imageCountLabel(count) {
   return "";
 }
 
-const savedSettings = store.read("generation-settings", {});
+const savedSettings = { ...defaultSettings, ...store.read(settingsKey, {}) };
 setOptions($("model"), Object.entries(VIDEO_MODELS).map(([id, model]) => [id, model.name]), savedSettings.model);
 updateModelOptions(savedSettings);
 $("model").addEventListener("change", () => {
@@ -73,11 +75,11 @@ $("model").addEventListener("change", () => {
   referenceMode = "frames";
   frameSettings = undefined;
   updateModelOptions(previous);
-  store.write("generation-settings", generationSettings());
+  store.write(settingsKey, generationSettings());
   renderReferences();
 });
 for (const field of ["duration", "ratio"]) {
-  $(field).addEventListener("change", () => store.write("generation-settings", generationSettings()));
+  $(field).addEventListener("change", () => store.write(settingsKey, generationSettings()));
 }
 
 function visibleSlots() {
