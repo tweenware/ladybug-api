@@ -26,6 +26,12 @@ let selected = store.read("selected", "");
 let videoUrl;
 let connector = null;
 let connectorSnapshot = "";
+let referenceMode = "frames";
+let frameSettings;
+let fileTarget;
+const referenceFiles = new Map();
+const imageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
+const imageLimit = 10 * 1024 * 1024;
 
 function setOptions(select, options, preferred) {
   select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
@@ -34,8 +40,16 @@ function setOptions(select, options, preferred) {
 
 function updateModelOptions(preferred = {}) {
   const model = VIDEO_MODELS[$("model").value];
-  setOptions($("duration"), model.durations.map((seconds) => [seconds, `${seconds} s`]), preferred.duration);
-  setOptions($("ratio"), model.ratios.map((ratio) => [ratio, ratio]), preferred.ratio);
+  const referenceSettings = referenceMode === "images" ? model.references : undefined;
+  const durations = referenceSettings ? [referenceSettings.duration] : model.durations;
+  const ratios = referenceSettings ? [referenceSettings.ratio] : model.ratios;
+  setOptions($("duration"), durations.map((seconds) => [seconds, `${seconds} s`]), preferred.duration);
+  setOptions($("ratio"), ratios.map((ratio) => [ratio, ratio]), preferred.ratio);
+  $("duration").disabled = Boolean(referenceSettings);
+  $("ratio").disabled = Boolean(referenceSettings);
+  $("model-note").textContent = referenceSettings
+    ? "Veo reference images use 8 seconds at 16:9."
+    : "Model access depends on your Adobe plan.";
 }
 
 function generationSettings() {
@@ -46,16 +60,167 @@ function settingsSummary(entry) {
   return [VIDEO_MODELS[entry.model]?.name, entry.duration && `${entry.duration}s`, entry.ratio].filter(Boolean);
 }
 
+function imageCountLabel(count) {
+  if (count) return `${count} ${count === 1 ? "image" : "images"}`;
+  return "";
+}
+
 const savedSettings = store.read("generation-settings", {});
 setOptions($("model"), Object.entries(VIDEO_MODELS).map(([id, model]) => [id, model.name]), savedSettings.model);
 updateModelOptions(savedSettings);
 $("model").addEventListener("change", () => {
-  updateModelOptions(generationSettings());
+  const previous = frameSettings || generationSettings();
+  referenceMode = "frames";
+  frameSettings = undefined;
+  updateModelOptions(previous);
   store.write("generation-settings", generationSettings());
+  renderReferences();
 });
 for (const field of ["duration", "ratio"]) {
   $(field).addEventListener("change", () => store.write("generation-settings", generationSettings()));
 }
+
+function visibleSlots() {
+  const model = VIDEO_MODELS[$("model").value];
+  return referenceMode === "images"
+    ? Array.from({ length: model.references.limit }, (_, index) => `reference-${index + 1}`)
+    : model.frames;
+}
+
+function slotLabel(slot) {
+  if (slot === "first") return "First frame";
+  if (slot === "last") return "Last frame";
+  return `Reference ${slot.split("-")[1]}`;
+}
+
+function clearReference(slot) {
+  const old = referenceFiles.get(slot);
+  if (old) URL.revokeObjectURL(old.url);
+  referenceFiles.delete(slot);
+}
+
+function setReference(slot, file) {
+  clearReference(slot);
+  referenceFiles.set(slot, { file, url: URL.createObjectURL(file) });
+}
+
+function addImages(files, target) {
+  const slots = visibleSlots();
+  const candidates = target ? [target, ...slots.filter((slot) => slot !== target && !referenceFiles.has(slot))]
+    : slots.filter((slot) => !referenceFiles.has(slot));
+  let count = 0;
+  let error = "";
+  for (const file of files) {
+    if (!imageTypes.has(file.type) || !file.size || file.size > imageLimit) {
+      error = "Use a PNG, JPG, or WebP image up to 10 MB.";
+      continue;
+    }
+    if (!candidates[count]) {
+      error = "All image slots are filled. Select a slot to replace its image.";
+      break;
+    }
+    setReference(candidates[count], file);
+    count++;
+  }
+  if (count) {
+    renderReferences();
+    if (target) $("reference-slots").querySelector(`[data-slot="${target}"]`)?.focus();
+  }
+  if (error) notify(error);
+}
+
+function renderReferences() {
+  const supportsImages = Boolean(VIDEO_MODELS[$("model").value].references);
+  $("reference-modes").hidden = !supportsImages;
+  $("frames-mode").setAttribute("aria-pressed", String(referenceMode === "frames"));
+  $("images-mode").setAttribute("aria-pressed", String(referenceMode === "images"));
+  $("reference-slots").replaceChildren(...visibleSlots().map((slot) => {
+    const wrapper = document.createElement("div");
+    wrapper.className = "reference-slot";
+    const tile = document.createElement("button");
+    const current = referenceFiles.get(slot);
+    const label = slotLabel(slot);
+    tile.type = "button";
+    tile.className = "reference-add";
+    tile.dataset.slot = slot;
+    tile.setAttribute("aria-label", `${current ? "Replace" : "Add"} ${label.toLowerCase()}`);
+    tile.setAttribute("aria-describedby", "reference-hint");
+    if (current) {
+      const thumbnail = document.createElement("img");
+      thumbnail.src = current.url;
+      thumbnail.alt = "";
+      tile.classList.add("has-image");
+      tile.title = current.file.name;
+      tile.append(thumbnail);
+    } else tile.append(icon("image"));
+    const text = document.createElement("span");
+    text.textContent = label;
+    tile.append(text);
+    tile.addEventListener("click", () => {
+      fileTarget = slot;
+      $("reference-files").multiple = referenceMode === "images";
+      $("reference-files").click();
+    });
+    tile.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      tile.classList.add("drop-target");
+    });
+    tile.addEventListener("dragleave", () => tile.classList.remove("drop-target"));
+    tile.addEventListener("drop", (event) => {
+      event.preventDefault();
+      tile.classList.remove("drop-target");
+      addImages(event.dataTransfer.files, slot);
+    });
+    wrapper.append(tile);
+    if (current) {
+      const remove = button("close", `Remove ${label.toLowerCase()}`, () => {
+        clearReference(slot);
+        renderReferences();
+        $("reference-slots").querySelector(`[data-slot="${slot}"]`)?.focus();
+      });
+      remove.classList.add("reference-remove");
+      wrapper.append(remove);
+    }
+    return wrapper;
+  }));
+}
+
+function chooseReferenceMode(mode) {
+  if (referenceMode === mode) return;
+  if (mode === "images") frameSettings = generationSettings();
+  referenceMode = mode;
+  updateModelOptions(frameSettings);
+  if (mode === "frames") frameSettings = undefined;
+  renderReferences();
+}
+
+$("frames-mode").addEventListener("click", () => chooseReferenceMode("frames"));
+$("images-mode").addEventListener("click", () => chooseReferenceMode("images"));
+$("reference-files").addEventListener("change", () => {
+  addImages($("reference-files").files, fileTarget);
+  $("reference-files").value = "";
+});
+$("prompt-form").addEventListener("paste", (event) => {
+  const files = [...(event.clipboardData?.files || [])].filter((file) => file.type.startsWith("image/"));
+  if (!files.length) return;
+  event.preventDefault();
+  addImages(files, event.target.closest("[data-slot]")?.dataset.slot);
+});
+
+function currentImages() {
+  return visibleSlots().flatMap((slot) => referenceFiles.has(slot) ? [{ slot, file: referenceFiles.get(slot).file }] : []);
+}
+
+async function encodeImages(images) {
+  return Promise.all(images.map(({ slot, file }) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ slot, type: file.type, bytes: reader.result.split(",")[1] });
+    reader.onerror = () => reject(new Error("Couldn't read an attached image."));
+    reader.readAsDataURL(file);
+  })));
+}
+
+renderReferences();
 
 async function requestConnector(route, body) {
   const response = await fetch(`./api/${route}`, body ? {
@@ -200,12 +365,30 @@ function renderPrompts() {
     $("queue").hidden = !jobs.length;
     const labels = { queued: "Queued", running: "Generating", done: "In library", error: "Needs attention" };
     $("prompt-list").replaceChildren(...jobs.map((job) => row(job.text,
-      [labels[job.status], ...settingsSummary(job), job.accountEmail, job.message].filter(Boolean).join(" · "))));
+      [labels[job.status], ...settingsSummary(job), imageCountLabel(job.images?.length), job.accountEmail, job.message].filter(Boolean).join(" · "))));
     return;
   }
   $("queue").hidden = !prompts.length;
   $("prompt-list").replaceChildren(...prompts.map((prompt) => {
-    const item = row(prompt.text, [...settingsSummary(prompt), prompt.account].filter(Boolean).join(" · "));
+    const item = row(prompt.text, [...settingsSummary(prompt), imageCountLabel(prompt.imageCount), prompt.account].filter(Boolean).join(" · "));
+    if (prompt.imageCount) item.append(button("image", "Restore prompt and images", async () => {
+      try {
+        const saved = await libraryTransaction("readonly", (entries) => entries.get(prompt.id), "references");
+        if (!saved) throw new Error("The saved images are unavailable.");
+        $("model").value = prompt.model;
+        referenceMode = prompt.referenceMode;
+        frameSettings = undefined;
+        updateModelOptions(prompt);
+        for (const slot of visibleSlots()) clearReference(slot);
+        for (const image of saved.images) setReference(image.slot, image.file);
+        $("prompt").value = prompt.text;
+        $("prompt").dispatchEvent(new Event("input"));
+        renderReferences();
+        $("prompt").focus();
+      } catch (error) {
+        notify(error.message);
+      }
+    }));
     item.append(button("copy", "Copy prompt", async () => {
       try {
         await navigator.clipboard.writeText(prompt.text);
@@ -213,10 +396,11 @@ function renderPrompts() {
       } catch {
         window.prompt("Copy your video prompt", prompt.text);
       }
-    }), button("trash", "Remove prompt", () => {
+    }), button("trash", "Remove prompt", async () => {
       const updated = prompts.filter((entry) => entry.id !== prompt.id);
       if (!store.write("prompts", updated)) return;
       prompts = updated;
+      if (prompt.imageCount) await libraryTransaction("readwrite", (entries) => entries.delete(prompt.id), "references").catch(() => {});
       renderPrompts();
       $("prompt").focus({ preventScroll: true });
       notify("Prompt removed.");
@@ -242,7 +426,8 @@ $("prompt-form").addEventListener("submit", async (event) => {
     $("submit-prompt").disabled = true;
     try {
       const account = connector.accounts.find((item) => item.email === selected)?.id;
-      await requestConnector("jobs", { text, ...generationSettings(), account });
+      const images = await encodeImages(currentImages());
+      await requestConnector("jobs", { text, ...generationSettings(), account, images });
       $("prompt").value = "";
       $("prompt-count").textContent = "0 / 1200";
       notify("Generation queued.");
@@ -254,13 +439,26 @@ $("prompt-form").addEventListener("submit", async (event) => {
     }
     return;
   }
-  const updated = [{ id: crypto.randomUUID(), text, ...generationSettings(), account: selected }, ...prompts];
-  if (!store.write("prompts", updated)) return;
-  prompts = updated;
-  $("prompt").value = "";
-  $("prompt-count").textContent = "0 / 1200";
-  renderPrompts();
-  notify("Prompt added to your queue.");
+  const images = currentImages();
+  const entry = { id: crypto.randomUUID(), text, ...generationSettings(), account: selected, referenceMode, imageCount: images.length };
+  $("submit-prompt").disabled = true;
+  try {
+    if (images.length) await libraryTransaction("readwrite", (entries) => entries.add({ id: entry.id, images }), "references");
+    const updated = [entry, ...prompts];
+    if (!store.write("prompts", updated)) {
+      if (images.length) await libraryTransaction("readwrite", (entries) => entries.delete(entry.id), "references");
+      return;
+    }
+    prompts = updated;
+    $("prompt").value = "";
+    $("prompt-count").textContent = "0 / 1200";
+    renderPrompts();
+    notify("Prompt added to your queue.");
+  } catch {
+    notify("Couldn't save the images in this browser.");
+  } finally {
+    $("submit-prompt").disabled = false;
+  }
 });
 
 $("add-account").addEventListener("click", () => {
@@ -320,19 +518,22 @@ window.addEventListener("hashchange", updateNav);
 let database;
 function getDatabase() {
   database ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("ladybug-library", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("videos", { keyPath: "id" });
+    const request = indexedDB.open("ladybug-library", 2);
+    request.onupgradeneeded = (event) => {
+      if (event.oldVersion < 1) request.result.createObjectStore("videos", { keyPath: "id" });
+      request.result.createObjectStore("references", { keyPath: "id" });
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
   return database;
 }
 
-async function videosTransaction(mode, operation) {
+async function libraryTransaction(mode, operation, collection = "videos") {
   const db = await getDatabase();
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction("videos", mode);
-    const request = operation(transaction.objectStore("videos"));
+    const transaction = db.transaction(collection, mode);
+    const request = operation(transaction.objectStore(collection));
     transaction.oncomplete = () => resolve(request.result);
     transaction.onabort = () => reject(transaction.error);
     transaction.onerror = () => reject(transaction.error);
@@ -377,7 +578,7 @@ async function renderVideos() {
     }) : [emptyState("film", "No videos yet", "Your finished Firefly generations will appear here.")]));
     return;
   }
-  const videos = await videosTransaction("readonly", (library) => library.getAll());
+  const videos = await libraryTransaction("readonly", (library) => library.getAll());
   if (connector) return;
   if (!videos.length) {
     list.replaceChildren(emptyState("film", "No videos yet", "Import a finished clip to start your library."));
@@ -390,7 +591,7 @@ async function renderVideos() {
     item.append(button("play", `Preview ${video.file.name}`, () => previewVideo(video)));
     item.append(button("trash", `Remove ${video.file.name}`, async () => {
       try {
-        await videosTransaction("readwrite", (library) => library.delete(video.id));
+        await libraryTransaction("readwrite", (library) => library.delete(video.id));
         await renderVideos();
         $("import-video").focus();
         notify("Video removed from the library.");
@@ -411,7 +612,7 @@ $("video-files").addEventListener("change", async () => {
   try {
     for (const file of files) {
       if (!file.type.startsWith("video/") && !/\.(mp4|webm|mov|m4v)$/i.test(file.name)) continue;
-      await videosTransaction("readwrite", (library) => library.add({ id: crypto.randomUUID(), added: Date.now(), file }));
+      await libraryTransaction("readwrite", (library) => library.add({ id: crypto.randomUUID(), added: Date.now(), file }));
       saved++;
     }
     notify(saved ? `Imported ${saved} ${saved === 1 ? "video" : "videos"}.` : "Choose a video file to import.");
