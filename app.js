@@ -460,6 +460,26 @@ function row(title, detail) {
   return item;
 }
 
+function openGeneratorButton(accountId, labelled = false) {
+  const control = button("film", "Open Firefly generator", async () => {
+    control.disabled = true;
+    try {
+      await requestConnector("generator", { account: accountId });
+      notify("Firefly is open in the linked account’s browser window.");
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      control.disabled = false;
+    }
+  });
+  if (labelled) {
+    const label = document.createElement("span");
+    label.textContent = "Open generator";
+    control.append(label);
+  }
+  return control;
+}
+
 function renderAccounts() {
   const list = $("account-list");
   const visibleAccounts = connector ? connector.accounts.map((account) => account.email) : accounts;
@@ -507,6 +527,8 @@ function renderAccounts() {
     signInLabel.textContent = "Sign in";
     relink.append(signInLabel);
     item.append(select, connector ? relink : remove);
+    const profile = !nativeBridge && connector?.accounts.find((account) => account.email === email);
+    if (profile) item.append(openGeneratorButton(profile.id));
     return item;
   }));
 }
@@ -516,8 +538,15 @@ function renderPrompts() {
     const jobs = [...connector.jobs].reverse();
     $("queue").hidden = !jobs.length;
     const labels = { queued: "Queued", running: "Generating", done: "In library", error: "Needs attention" };
-    $("prompt-list").replaceChildren(...jobs.map((job) => row(job.text,
-      [labels[job.status], ...settingsSummary(job), imageCountLabel(job.images?.length), job.accountEmail, job.message].filter(Boolean).join(" · "))));
+    $("prompt-list").replaceChildren(...jobs.map((job) => {
+      const item = row(job.text,
+        [labels[job.status], ...settingsSummary(job), imageCountLabel(job.images?.length), job.accountEmail, job.message].filter(Boolean).join(" · "));
+      if (!nativeBridge && job.status === "error") {
+        const profile = connector.accounts.find((account) => account.email === job.accountEmail);
+        if (profile) item.append(openGeneratorButton(profile.id, true));
+      }
+      return item;
+    }));
     return;
   }
   $("queue").hidden = !prompts.length;
