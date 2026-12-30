@@ -1,7 +1,7 @@
 const VIDEO_MODELS = Object.freeze({
   "gemini-omni-1-1": {
-    name: "Gemini Omni 1.1",
-    fireflyNames: ["Gemini Omni 1.1", "Gemini Omni 1.1 Flash", "Gemini Omni Flash 1.1"],
+    name: "Gemini Omni Flash 1.1",
+    fireflyNames: ["Gemini Omni Flash 1.1", "Omni Flash 1.1", "Gemini Omni 1.1 Flash", "Gemini Omni 1.1"],
     durations: [10],
     selectDuration: true,
     fixedResolution: "720p",
