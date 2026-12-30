@@ -391,7 +391,7 @@ async function refreshConnector() {
     $("add-account-label").textContent = "Link account";
     $("account-description").textContent = "Choose the account to try first.";
     $("account-dialog-title").textContent = "Link Firefly account";
-    $("account-instructions").textContent = "Use the Adobe window to sign in. Each email has its own browser profile.";
+    $("account-instructions").textContent = "Enter your Adobe email once. Finish signing in in the Adobe window.";
     $("save-account").textContent = "Open Adobe sign-in";
     $("queue-description").textContent = "Track your Firefly generations.";
     $("library-description").textContent = "Finished Firefly videos appear here automatically.";
@@ -491,13 +491,20 @@ function renderAccounts() {
       $("add-account").focus();
       notify("Account label removed.");
     });
-    const relink = button("external", `Open Adobe session for ${email}`, async () => {
+    const relink = button("external", `Sign in to Adobe for ${email}`, async () => {
+      relink.disabled = true;
       try {
         await requestConnector("accounts", { email });
+        notify("Adobe sign-in is open in the account’s browser window.");
       } catch (error) {
         notify(error.message);
+      } finally {
+        relink.disabled = false;
       }
     });
+    const signInLabel = document.createElement("span");
+    signInLabel.textContent = "Sign in";
+    relink.append(signInLabel);
     item.append(select, connector ? relink : remove);
     return item;
   }));
@@ -629,10 +636,11 @@ $("account-form").addEventListener("submit", async (event) => {
     try {
       await requestConnector("accounts", { email });
       $("account-dialog").close();
-      notify("Complete Adobe sign-in in the window that opened.");
+      notify("Adobe sign-in is open. If it’s behind this tab, select Sign in next to your account.");
       await refreshConnector();
     } catch (error) {
       notify(error.message);
+      await refreshConnector().catch(() => {});
     } finally {
       $("save-account").disabled = false;
     }
