@@ -70,16 +70,17 @@ function updateModelOptions(preferred = {}) {
   $("duration").disabled = Boolean(referenceSettings?.duration);
   $("ratio").disabled = Boolean(referenceSettings?.ratio);
   $("model-note").textContent = referenceSettings?.duration && referenceSettings?.ratio
-    ? `Reference images use ${referenceSettings.duration} seconds at ${referenceSettings.ratio}.`
-    : "Model access depends on your Adobe plan.";
+    ? `720p output · References use ${referenceSettings.duration} seconds at ${referenceSettings.ratio}.`
+    : "720p output · Model access depends on your Adobe plan.";
 }
 
 function generationSettings() {
-  return { model: $("model").value, duration: Number($("duration").value), ratio: $("ratio").value };
+  return { model: $("model").value, duration: Number($("duration").value), ratio: $("ratio").value, resolution: "720p" };
 }
 
 function settingsSummary(entry) {
-  return [VIDEO_MODELS[entry.model]?.name, entry.duration && `${entry.duration}s`, entry.ratio].filter(Boolean);
+  const resolution = entry.width && entry.height ? `${entry.width} × ${entry.height}` : entry.resolution;
+  return [VIDEO_MODELS[entry.model]?.name, entry.duration && `${entry.duration}s`, entry.ratio, resolution].filter(Boolean);
 }
 
 function imageCountLabel(count) {
